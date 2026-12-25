@@ -1,0 +1,67 @@
+<!DOCTYPE html>
+<html lang="th">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>ทดสอบระบบ · ESRD Field Research</title>
+  <link rel="stylesheet" href="css/app.css">
+  <style>
+    body { padding: 24px; max-width: 900px; margin: 0 auto; }
+    .t { display: flex; gap: 10px; padding: 8px 0; border-bottom: 1px solid var(--line); }
+    .t .r { font-weight: 700; width: 24px; flex: none; }
+    .ok .r { color: var(--ok); } .bad .r { color: var(--red); }
+    .bad small { display: block; color: var(--red); }
+    #sum { font-size: 1.2rem; font-weight: 600; margin: 12px 0; }
+  </style>
+</head>
+<body>
+  <h1>ทดสอบระบบ ESRD</h1>
+  <p class="muted">ชุดทดสอบนี้รัน Core logic ชุดเดียวกับที่ใช้ใน Google Apps Script บนฐานข้อมูลจำลองในหน่วยความจำ (ไม่แตะข้อมูลจริงหรือข้อมูลเดโม) ครอบคลุมการแยกสิทธิ์ การแยกโครงการ CRUD การกันข้อมูลซ้ำ การตรวจจับความขัดแย้ง และการซิงค์</p>
+  <button class="btn btn-primary" id="run">รันการทดสอบ</button>
+  <div id="sum"></div>
+  <div id="out"></div>
+  <h2 style="margin-top:28px">ทดสอบความสามารถของเบราว์เซอร์นี้</h2>
+  <div id="caps"></div>
+
+  <script src="js/util.js"></script>
+  <script src="js/core.js"></script>
+  <script src="js/memory-store.js"></script>
+  <script src="js/db.js"></script>
+  <script src="js/demo-server.js"></script>
+  <script src="tests/core-tests.js"></script>
+  <script>
+    function randomHex(n) { var b = new Uint8Array(n); crypto.getRandomValues(b); return Array.prototype.map.call(b, function (x) { return (x + 256).toString(16).slice(1); }).join(''); }
+    var files = {};
+    var platform = {
+      now: function () { return Date.now(); }, uuid: U.uuid, randomHex: randomHex, hmacHex: DemoServer._hmac,
+      secret: function (n) { return { TOKEN_SECRET: 'browser-test-secret', PEPPER: 'browser-test-pepper' }[n] || ''; },
+      withLock: function (fn) { return fn(); },
+      saveFile: function (m, b) { files['x' + m.id] = { mime: m.mime, data: b }; return 'x' + m.id; }, readFile: function (id) { return files[id]; }
+    };
+    function esc(s) { return U.h(s); }
+    document.getElementById('run').onclick = function () {
+      var t0 = performance.now();
+      var res = ESRDCoreTests.run(ESRDCore, MemoryStore, platform);
+      var fail = res.filter(function (r) { return !r.ok; }).length;
+      document.getElementById('sum').innerHTML = (fail ? '<span class="warn-text">' : '<span class="ok-text">') + (res.length - fail) + '/' + res.length + ' ผ่าน</span> <span class="muted small">(' + Math.round(performance.now() - t0) + ' ms)</span>';
+      document.getElementById('out').innerHTML = res.map(function (r) {
+        return '<div class="t ' + (r.ok ? 'ok' : 'bad') + '"><span class="r">' + (r.ok ? '✓' : '✗') + '</span><span>' + esc(r.name) + (r.ok ? '' : '<small>' + esc(r.error) + '</small>') + '</span></div>';
+      }).join('');
+    };
+    // ตรวจ SHA-256 ของตัวจำลองกับค่ามาตรฐาน และความสามารถเบราว์เซอร์
+    (function () {
+      var hex = Array.prototype.map.call(DemoServer._sha256(new TextEncoder().encode('abc')), function (b) { return (b + 256).toString(16).slice(1); }).join('');
+      var caps = [
+        ['SHA-256 (ค่ามาตรฐาน "abc")', hex === 'ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad'],
+        ['HMAC-SHA256 (RFC 4231 test 2)', DemoServer._hmac('Jefe', 'what do ya want for nothing?') === '5bdcc146bf60754e6a042426089575c75a003f089d2739839dec58b964ec3843'],
+        ['IndexedDB (เก็บข้อมูลออฟไลน์)', !!window.indexedDB],
+        ['Web Crypto (เข้ารหัสข้อมูลในเครื่อง)', !!(window.crypto && crypto.subtle)],
+        ['Service Worker (เปิดแอปออฟไลน์)', 'serviceWorker' in navigator],
+        ['GPS (Geolocation)', 'geolocation' in navigator],
+        ['เชื่อมต่อแบบปลอดภัย (https หรือ localhost)', window.isSecureContext === true]
+      ];
+      document.getElementById('caps').innerHTML = caps.map(function (c) { return '<div class="t ' + (c[1] ? 'ok' : 'bad') + '"><span class="r">' + (c[1] ? '✓' : '✗') + '</span><span>' + esc(c[0]) + '</span></div>'; }).join('');
+    })();
+  </script>
+</body>
+</html>

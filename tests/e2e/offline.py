@@ -1,0 +1,41 @@
+import asyncio
+from playwright.async_api import async_playwright
+async def main():
+    async with async_playwright() as p:
+        b = await p.chromium.launch(args=['--no-sandbox'])
+        ctx = await b.new_context(viewport={'width': 1280, 'height': 800})
+        page = await ctx.new_page()
+        errs = []; page.on('pageerror', lambda e: errs.append(str(e)))
+        await page.goto('http://localhost:8765/index.html'); await page.wait_for_selector('#login-form')
+        await page.wait_for_function("navigator.serviceWorker.controller !== null || new Promise(r => navigator.serviceWorker.ready.then(()=>r(true)))", timeout=20000)
+        await page.wait_for_timeout(2500)
+        await page.fill('#login-code', 'E2002'); await page.fill('#login-pw', 'demo1234'); await page.click('#login-btn')
+        await page.wait_for_selector('#app:not([hidden])'); await page.wait_for_function('!Sync.state.running'); await page.wait_for_timeout(800)
+        cached = await page.evaluate("caches.keys().then(k => Promise.all(k.map(n => caches.open(n).then(c => c.keys()).then(x => n + ':' + x.length))))")
+        print('caches:', cached)
+        # ---- ตัดเน็ตจริง แล้วโหลดหน้าใหม่
+        await ctx.set_offline(True)
+        await page.reload(); await page.wait_for_selector('#app:not([hidden])', timeout=20000)
+        print('✓ เปิดแอปได้ขณะออฟไลน์ (โหลดจาก Service Worker + กู้ session ที่จดจำไว้)')
+        print('  sync label:', (await page.inner_text('#sync-btn')).strip())
+        grw = await page.evaluate("Local.list('project').filter(p=>p.code==='GRW-69')[0].id")
+        await page.evaluate("id => App.setProject(id)", grw)
+        gp = await page.evaluate("id => Data.plots(id)[1].id", grw)
+        await page.evaluate("id => location.hash='#/record?plot='+id", gp); await page.wait_for_selector('.samples')
+        await page.fill('[data-k=stalk_count]', '101')
+        for i, v in enumerate([180, 190, 200]): await page.fill(f'[data-s=plants][data-r="{i}"][data-c=height]', str(v))
+        await page.click('#r-save'); await page.wait_for_selector('.saved')
+        c = await page.evaluate("Sync.counts()"); print('✓ บันทึกขณะออฟไลน์ คิว:', c)
+        # ปิดแท็บ เปิดใหม่ (ยังออฟไลน์) → ข้อมูลยังอยู่
+        page2 = await ctx.new_page(); await page.close()
+        await page2.goto('http://localhost:8765/index.html'); await page2.wait_for_selector('#app:not([hidden])', timeout=20000)
+        c2 = await page2.evaluate("Sync.counts()"); print('✓ ปิดแล้วเปิดแอปใหม่ขณะออฟไลน์ ข้อมูลในคิวยังอยู่:', c2)
+        # ---- เน็ตกลับมา → ซิงค์อัตโนมัติจากเหตุการณ์ online
+        await ctx.set_offline(False)
+        await page2.wait_for_timeout(1000)
+        await page2.wait_for_function("Sync.counts().pending === 0 && !Sync.state.running", timeout=20000)
+        st = await page2.evaluate("(() => { const r = Local.list('record').filter(x => x.data && x.data.stalk_count === 101)[0]; return {v: r.version, dirty: r._dirty, mean: r.data.height_mean}; })()")
+        print('✓ อินเทอร์เน็ตกลับมา ซิงค์อัตโนมัติสำเร็จ:', st)
+        print('errors:', errs or 'none')
+        await b.close()
+asyncio.run(main())
